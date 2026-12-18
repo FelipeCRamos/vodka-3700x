@@ -1220,17 +1220,20 @@ fn wake_workers(wake_count: usize) {
     }
 }
 
+/// Submissions slower than this many milliseconds log their last recording to
+/// finish. On by default in this fork for CPU-bound measurement runs;
+/// `LARP_THIN_TRACE_MS=0` turns it off.
+const TRACE_MS_DEFAULT: u64 = 40;
+
 /// Optional per-submission wall times. Worker activity can overlap every
 /// interval. This cannot by itself attribute time to the GPU or driver.
 fn trace_us() -> u64 {
     static US: OnceLock<u64> = OnceLock::new();
-    *US.get_or_init(|| {
-        std::env::var("LARP_THIN_TRACE_MS")
-            .ok()
-            .and_then(|raw| raw.trim().parse::<u64>().ok())
-            .unwrap_or(0)
-            .saturating_mul(1_000)
-    })
+    *US.get_or_init(|| trace_ms(std::env::var("LARP_THIN_TRACE_MS").ok().as_deref()).saturating_mul(1_000))
+}
+
+fn trace_ms(raw: Option<&str>) -> u64 {
+    raw.and_then(|raw| raw.trim().parse::<u64>().ok()).unwrap_or(TRACE_MS_DEFAULT)
 }
 
 
@@ -3277,6 +3280,14 @@ mod scheduler_tests {
             [direct_ptr, back_ptr, std::ptr::null(), back_ptr]
         );
         assert!(submitted(&[gap]).is_empty());
+    }
+
+    #[test]
+    fn trace_threshold_defaults_on_and_honours_overrides() {
+        assert_eq!(trace_ms(None), TRACE_MS_DEFAULT);
+        assert_eq!(trace_ms(Some("not-a-number")), TRACE_MS_DEFAULT);
+        assert_eq!(trace_ms(Some(" 0 ")), 0);
+        assert_eq!(trace_ms(Some("65")), 65);
     }
 
     #[test]
